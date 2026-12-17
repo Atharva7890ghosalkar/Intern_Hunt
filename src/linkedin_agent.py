@@ -49,11 +49,12 @@ def search_linkedin_posts(queries: list[str], max_posts_per_query: int = 10, pau
             print(f"Searching LinkedIn for: {query}", flush=True)
             url = f"https://www.linkedin.com/search/results/content/?keywords={quote_plus(query)}&origin=GLOBAL_SEARCH_HEADER"
             try:
-                page.goto(url, wait_until="commit", timeout=20_000)
+                page.goto(url, wait_until="domcontentloaded", timeout=20_000)
             except PlaywrightTimeoutError:
                 print("LinkedIn navigation timed out; continuing with the current page state.", flush=True)
 
-            if "login" in page.url.lower():
+            current_url = page.url.lower()
+            if "login" in current_url or "authwall" in current_url:
                 close_browser(context)
                 raise RuntimeError("LinkedIn session expired.\nPlease login again.")
 
@@ -64,7 +65,9 @@ def search_linkedin_posts(queries: list[str], max_posts_per_query: int = 10, pau
                     page.evaluate("window.scrollBy(0, 900)")
                 except Exception:
                     pass
-                time.sleep(1)
+                time.sleep(0.8)
+
+            _expand_truncated_posts(page, max_posts_per_query)
 
             print("Collecting visible LinkedIn text...", flush=True)
             post_texts = _collect_visible_posts(page, max_posts_per_query)
@@ -100,15 +103,34 @@ def search_linkedin_posts(queries: list[str], max_posts_per_query: int = 10, pau
     return results
 
 
+def _expand_truncated_posts(page, max_posts: int) -> None:
+    selectors = [
+        "button.feed-shared-inline-show-more-text__see-more-less-toggle",
+        "button[aria-label*='see more' i]",
+    ]
+    for selector in selectors:
+        try:
+            buttons = page.locator(selector)
+            count = min(buttons.count(), max_posts)
+        except Exception:
+            continue
+        for index in range(count):
+            try:
+                buttons.nth(index).click(timeout=500, no_wait_after=True)
+            except Exception:
+                continue
+
+
 def _collect_visible_posts(page, max_posts: int) -> list[tuple[str, str | None]]:
     selectors = [
         "div.feed-shared-update-v2",
+        "div[data-urn*='activity']",
         "li.reusable-search__result-container",
+        "[role='listitem']",
         "article",
     ]
     collected: list[tuple[str, str | None]] = []
-    body_text = _read_body_text(page)
-    collected.extend(_email_centered_chunks(body_text, page.url, max_posts))
+    seen_texts: set[str] = set()
 
     for selector in selectors:
         try:
@@ -120,41 +142,60 @@ def _collect_visible_posts(page, max_posts: int) -> list[tuple[str, str | None]]
         for index in range(count):
             item = locators.nth(index)
             try:
-                text = item.inner_text(timeout=3_000)
-                if len(text.strip()) < 40:
+                text = item.inner_text(timeout=2_000).strip()
+                if len(text) < 40 or text in seen_texts:
                     continue
+                seen_texts.add(text)
                 url = _extract_post_url(item)
                 collected.append((text, url))
             except Exception:
                 continue
 
         if collected:
-            return collected[:max_posts]
+            break
+
+    body_text = _read_body_text(page)
+    if len(collected) < max_posts and body_text:
+        existing_joined = "\n".join(text for text, _ in collected).lower()
+        for chunk, source_url in _email_centered_chunks(body_text, page.url, max_posts):
+            emails_in_chunk = re.findall(r"\b[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}\b", chunk.lower())
+            if any(email not in existing_joined for email in emails_in_chunk):
+                collected.append((chunk, source_url))
+                existing_joined += "\n" + chunk.lower()
+            if len(collected) >= max_posts:
+                break
+
+    if collected:
+        return collected[:max_posts]
 
     chunks = [chunk.strip() for chunk in body_text.split("\n\n") if len(chunk.strip()) > 80]
     return [(chunk, page.url) for chunk in chunks[:max_posts]]
 
 
 def _wait_for_linkedin_content(page) -> None:
-    for _ in range(5):
+    for _ in range(8):
         text = _read_body_text(page)
         lower = text.lower()
-        if "@" in text or "intern" in lower or "posts" in lower:
+        if "@" in text or "intern" in lower or "posts" in lower or "results" in lower:
             return
-        time.sleep(1)
+        time.sleep(0.8)
 
 
 def _read_body_text(page) -> str:
     for _ in range(3):
         try:
             text = page.evaluate(
-                "() => document.body ? document.body.innerText : document.documentElement.innerText",
-                timeout=8_000,
+                "() => document.body ? document.body.innerText : (document.documentElement ? document.documentElement.innerText : '')"
             )
             if text:
                 return text
         except Exception:
-            time.sleep(1)
+            try:
+                text = page.locator("body").inner_text(timeout=2_000)
+                if text:
+                    return text
+            except Exception:
+                time.sleep(0.5)
     return ""
 
 
@@ -176,11 +217,11 @@ def _extract_post_url(locator) -> str | None:
         links = locator.locator("a[href*='/feed/update/'], a[href*='activity']")
         if links.count() == 0:
             return None
-        href = links.first.get_attribute("href")
+        href = links.first.get_attribute("href", timeout=1_000)
         if href and href.startswith("/"):
             return f"https://www.linkedin.com{href}"
         return href
-    except PlaywrightTimeoutError:
+    except Exception:
         return None
 
 

@@ -3,7 +3,14 @@ __pycache__/
 *.pyc
 .streamlit/
 data/
+browser_profiles/
 linkedin_profile/
 credentials.json
 token.json
+templates/email_template.txt
 *.db
+*.log
+.env
+.env.*
+.freebuff/
+.agents/

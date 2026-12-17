@@ -43,26 +43,48 @@ def canonical_role(role: str) -> str:
 
 def detect_location(text: str) -> str | None:
     match = re.search(
-        r"(?:location|located at|based in)\s*[:\-]?\s*([A-Za-z ,.-]{2,80}?)(?:\s+(?:email|contact|working|open|interested)\b|$)",
+        r"(?:location|located at|based in)\s*[:\-]?\s*([A-Za-z0-9(), .\-/]{2,60}?)"
+        r"(?=\s+(?:email|contact|working|open|interested|experience|duration|work mode|stipend|what you|who can|role|internship|eligibility)\b|\s*[|\u2022#\U0001F300-\U0001FAFF]|$)",
         text,
         re.I,
     )
     if not match:
         return None
-    value = match.group(1).strip(" .,-")
+    value = match.group(1).strip(" .,-|/")
     return value[:80] if value else None
 
 
 def detect_company(text: str) -> str | None:
     patterns = [
-        r"(?:at|join)\s+([A-Z][A-Za-z0-9& .'-]{2,50})\s+(?:as|for|team|is|are)",
-        r"([A-Z][A-Za-z0-9& .'-]{2,50})\s+is\s+hiring",
-        r"we\s+at\s+([A-Z][A-Za-z0-9& .'-]{2,50})",
+        r"(?:[Oo]pportunity [Ss]ummary|[Hh]iring [Aa]lert|[Jj]ob [Aa]lert)\s*[:|\-]?\s*([A-Z][A-Za-z0-9& .'\-]{1,50}?)\s+(?:is|are)\s+(?:hiring|looking\s+for|offering)\b",
+        r"([A-Z][A-Za-z0-9& .'\-]{1,50}?)\s+(?:is|are)\s+(?:hiring|looking\s+for|offering)\b",
+        r"\b(?:[Ii]ntern(?:ship)?|[Hh]iring|[Jj]oin|[Ww]ork)\s+(?:at|with)\s+([A-Z][A-Za-z0-9& .'\-]{1,50}?)(?=[!.,\n]|(?:\s+(?:as|for|team|is|are|in|to|this|who)\b)|$)",
+        r"\b[Ww]e\s+at\s+([A-Z][A-Za-z0-9& .'\-]{1,50}?)(?=[!.,\n]|\s|$)",
+        r"@[ ]*([A-Z][A-Za-z0-9& .'\-]{1,40}?)(?=\s*[|,\n!])",
     ]
+    noise_prefixes = (
+        "opportunity summary ",
+        "hiring alert ",
+        "job alert ",
+        "ml intern ",
+        "ai/ml intern ",
+        "aiml intern ",
+        "data science intern ",
+        "python developer intern ",
+        "python intern ",
+        "intern ",
+    )
     for pattern in patterns:
         match = re.search(pattern, text)
         if match:
-            return match.group(1).strip(" .,-")
+            company = match.group(1).strip(" .,-|")
+            lower = company.lower()
+            for prefix in noise_prefixes:
+                if lower.startswith(prefix):
+                    company = company[len(prefix) :].strip(" .,-|")
+                    lower = company.lower()
+            if len(company) >= 2:
+                return company[:60]
     return None
 
 

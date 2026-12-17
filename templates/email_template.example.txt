@@ -1,0 +1,14 @@
+Dear {RECRUITER_NAME} {TITLE},
+
+I hope you are doing well.
+
+I am writing to express my interest in the {ROLE_NAME} opportunity at {COMPANY_NAME}. I am currently pursuing a degree in Artificial Intelligence and Machine Learning and have developed strong skills in Machine Learning, Data Analysis, Python, and AI application development through academic projects and hands-on experience.
+
+I have attached my resume for your review. Thank you for your time and consideration. I look forward to hearing from you.
+
+Sincerely,
+
+Your Name
+Phone: +XX XXXXXXXXXX
+GitHub: github.com/your-username
+LinkedIn: linkedin.com/in/your-profile

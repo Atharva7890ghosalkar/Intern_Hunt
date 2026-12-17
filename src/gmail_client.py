@@ -8,40 +8,59 @@ from email.mime.text import MIMEText
 from email import encoders
 from pathlib import Path
 
+from google.auth.exceptions import RefreshError
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build
 
-from .config import GMAIL_CREDENTIALS_PATH, GMAIL_SCOPES, GMAIL_TOKEN_PATH
+from .config import GMAIL_ACCOUNT, GMAIL_CREDENTIALS_PATH, GMAIL_SCOPES, GMAIL_TOKEN_PATH
 
 
-def get_gmail_service():
+def get_gmail_service(login_hint: str | None = None, force_reauth: bool = False):
     if not GMAIL_CREDENTIALS_PATH.exists():
         raise FileNotFoundError(
             "Missing credentials.json. Create a Gmail OAuth desktop client, "
             "enable Gmail API, and place credentials.json in the project root."
         )
 
+    if force_reauth and GMAIL_TOKEN_PATH.exists():
+        GMAIL_TOKEN_PATH.unlink()
+
     creds = None
-    if GMAIL_TOKEN_PATH.exists():
+    if not force_reauth and GMAIL_TOKEN_PATH.exists():
         creds = Credentials.from_authorized_user_file(str(GMAIL_TOKEN_PATH), GMAIL_SCOPES)
 
     if not creds or not creds.valid:
         if creds and creds.expired and creds.refresh_token:
-            creds.refresh(Request())
-        else:
+            try:
+                creds.refresh(Request())
+            except RefreshError:
+                creds = None
+                if GMAIL_TOKEN_PATH.exists():
+                    GMAIL_TOKEN_PATH.unlink()
+        if not creds or not creds.valid:
             flow = InstalledAppFlow.from_client_secrets_file(str(GMAIL_CREDENTIALS_PATH), GMAIL_SCOPES)
-            creds = flow.run_local_server(port=0)
+            hint = (login_hint or GMAIL_ACCOUNT).strip()
+            auth_kwargs = {"port": 0, "prompt": "consent"}
+            if hint:
+                auth_kwargs["login_hint"] = hint
+            creds = flow.run_local_server(**auth_kwargs)
         GMAIL_TOKEN_PATH.write_text(creds.to_json(), encoding="utf-8")
 
     return build("gmail", "v1", credentials=creds)
 
 
-def create_gmail_draft(recipient: str, subject: str, body: str, attachment_path: Path | None = None) -> str:
+def create_gmail_draft(
+    recipient: str,
+    subject: str,
+    body: str,
+    attachment_path: Path | None = None,
+    service=None,
+) -> str:
     message = _build_message(recipient, subject, body, attachment_path)
     raw = base64.urlsafe_b64encode(message.as_bytes()).decode("utf-8")
-    service = get_gmail_service()
+    service = service or get_gmail_service()
     draft = service.users().drafts().create(userId="me", body={"message": {"raw": raw}}).execute()
     return str(draft["id"])
 
