@@ -12,5 +12,6 @@ templates/email_template.txt
 *.log
 .env
 .env.*
+!.env.example
 .freebuff/
 .agents/
